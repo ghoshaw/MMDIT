@@ -172,3 +172,32 @@ _register_data_collator(
     "step3_vl",
     DataCollatorForStep3VL,
 )
+
+
+class DataCollatorForDiT:
+    def __init__(self, dataset_param=None, **kwargs):
+        _ = (dataset_param, kwargs)
+
+    @staticmethod
+    def _collate_values(values):
+        first = values[0]
+        if isinstance(first, torch.Tensor) and all(
+            isinstance(value, torch.Tensor) and value.shape == first.shape for value in values
+        ):
+            return torch.stack(values, dim=0)
+        if isinstance(first, dict):
+            keys = set().union(*(value.keys() for value in values if isinstance(value, dict)))
+            return {key: DataCollatorForDiT._collate_values([value.get(key) for value in values]) for key in keys}
+        return values
+
+    def __call__(self, features):
+        if not features:
+            return {}
+        keys = set().union(*(feature.keys() for feature in features))
+        return {key: self._collate_values([feature.get(key) for feature in features]) for key in keys}
+
+
+_register_data_collator(
+    "dit",
+    DataCollatorForDiT,
+)

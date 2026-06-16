@@ -38,6 +38,7 @@ class ParallelState(metaclass=Singleton):
     expert_parallel_size: int = 1
     expert_fully_shard_parallel_size: int = 1
     expert_data_parallel_size: int = 1
+    named_parallel_groups: dict = None
 
     device_mesh_map: dict[str, DeviceMesh] = None
 
@@ -45,6 +46,8 @@ class ParallelState(metaclass=Singleton):
         """Initialize device meshes and parallel groups after dataclass instantiation."""
         if self.device_mesh_map is None:
             self.device_mesh_map = dict()
+        if self.named_parallel_groups is None:
+            self.named_parallel_groups = dict()
 
         # create DP/CP/Ulysses/TP groups
         dp_shard_size = self.fully_shard_parallel_size // self.ring_attention_size // self.ulysses_parallel_size
@@ -82,9 +85,35 @@ class ParallelState(metaclass=Singleton):
 
         self.ep_fsdp_device_mesh = init_device_mesh(device_type=get_device_type(), mesh_shape=mesh_shape, mesh_dim_names=mesh_dim_names)
         self.register_funcs(self.ep_fsdp_device_mesh, mesh_dim_names)
+        self._init_named_parallel_groups()
 
         if torch.distributed.get_rank() == 0:
             logger.info(f'Parallel state initialized:\n {self.__str__()}')
+
+    def _init_named_parallel_groups(self):
+        world_size = torch.distributed.get_world_size()
+        for raw_name, raw_cfg in self.named_parallel_groups.items():
+            if not str(raw_name).replace("_", "").isalnum():
+                raise ValueError(f"Named parallel group `{raw_name}` must only contain letters, numbers, and '_'.")
+            group_size = getattr(raw_cfg, "group_size", None)
+            if group_size is None and isinstance(raw_cfg, dict):
+                group_size = raw_cfg.get("group_size")
+            group_size = int(group_size or 0)
+            if group_size <= 0:
+                continue
+            if world_size % group_size != 0:
+                raise ValueError(f"Named parallel group `{raw_name}` size {group_size} must divide world size {world_size}.")
+            mesh_shape = (world_size // group_size, group_size)
+            mesh_dim_name = str(raw_name)
+            replicate_dim_name = f"{mesh_dim_name}_replicate"
+            fsdp_dim_name = f"{mesh_dim_name}_fsdp"
+            mesh = init_device_mesh(
+                device_type=get_device_type(),
+                mesh_shape=mesh_shape,
+                mesh_dim_names=(replicate_dim_name, mesh_dim_name),
+            )
+            mesh[(replicate_dim_name, mesh_dim_name)]._flatten(mesh_dim_name=fsdp_dim_name)
+            self.register_funcs(mesh, [mesh_dim_name, fsdp_dim_name])
 
     def __str__(self):
         info = ''
@@ -142,6 +171,19 @@ class ParallelState(metaclass=Singleton):
         else:
             raise RuntimeError(f"Mesh group {mesh_name} not found.")
 
+    def get_named_fsdp_device_mesh(self, mesh_name: str):
+        if mesh_name not in self.device_mesh_map:
+            raise RuntimeError(f"Mesh group {mesh_name} not found.")
+        device_mesh = self.device_mesh_map[mesh_name]
+        replicate_dim_name = f"{mesh_name}_replicate"
+        if device_mesh.get_group(replicate_dim_name).size() > 1:
+            return device_mesh[replicate_dim_name, mesh_name]
+        return device_mesh[mesh_name]
+
+    def get_named_fsdp_group(self, mesh_name: str):
+        fsdp_dim_name = f"{mesh_name}_fsdp"
+        return self.get_group(fsdp_dim_name)
+
     def register_funcs(self, device_mesh, mesh_names):
         """
         Dynamically register helper methods for each mesh dimension.
@@ -192,6 +234,7 @@ def init_parallel_state(
     expert_parallel_size: int = 1,
     expert_fully_shard_parallel_size: int = 1,
     expert_data_parallel_size: int = 1,
+    named_parallel_groups: dict = None,
     **kwargs
 ):
     global _PARALLEL_STATE
@@ -203,7 +246,8 @@ def init_parallel_state(
         ulysses_parallel_size=ulysses_parallel_size,
         expert_parallel_size=expert_parallel_size,
         expert_fully_shard_parallel_size=expert_fully_shard_parallel_size,
-        expert_data_parallel_size=expert_data_parallel_size
+        expert_data_parallel_size=expert_data_parallel_size,
+        named_parallel_groups=named_parallel_groups
     )
 
     return _PARALLEL_STATE

@@ -51,6 +51,10 @@ class EPPlanConfig(BaseArguments):
     _gradient_divide_factor: float = None
 
 
+class NamedParallelGroupConfig(BaseArguments):
+    group_size: int = 0
+
+
 class RecomputePlanConfig(BaseArguments):
     """Configuration for recompute plan."""
     apply_modules: List[str] = field(default_factory=list)
@@ -88,6 +92,8 @@ class ParallelArguments(BaseArguments):
         metadata={"help": "FSDP size inside Expert Parallel groups."}
     )
     ep_plan: EPPlanConfig = field(default_factory=EPPlanConfig)
+
+    named_parallel_groups: dict[str, NamedParallelGroupConfig] = field(default_factory=dict)
 
     recompute: bool = field(
         default=False,

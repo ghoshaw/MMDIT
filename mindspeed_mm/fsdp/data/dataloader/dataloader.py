@@ -72,6 +72,9 @@ def prepare_base_dataloader(
 
     return StatefulDataLoader(
         dataset,
+        batch_size=batch_size,
+        shuffle=shuffle,
+        drop_last=drop_last,
         pin_memory=pin_memory,
         pin_memory_device=get_device_type(),
         collate_fn=collate_fn,
@@ -79,7 +82,8 @@ def prepare_base_dataloader(
         num_workers=num_workers,
         batch_sampler=None,
         prefetch_factor=prefetch_factor,
-        persistent_workers=persistent_workers
+        persistent_workers=persistent_workers,
+        **kwargs,
     )
 
 
@@ -154,7 +158,8 @@ def prepare_sampler_dataloader(
             num_workers=num_workers,
             batch_sampler=batch_sampler,
             prefetch_factor=prefetch_factor,
-            persistent_workers=persistent_workers
+            persistent_workers=persistent_workers,
+            **kwargs,
         )
     else:
         raise NotImplementedError(f"Sampler type {sampler_type} is not implemented.")
